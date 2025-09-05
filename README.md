@@ -10,6 +10,7 @@ A decentralized crowdfunding smart contract built on Stacks that enables communi
 - **🔄 Automatic Refunds**: Built-in refund mechanism for failed or delayed projects
 - **🗳️ Community Voting**: Contributors vote to approve milestone completions
 - **📊 Progress Tracking**: Real-time funding and milestone progress monitoring
+- **🎁 Reward Tiers**: Create contribution tiers with exclusive rewards for backers
 
 ## 🏗️ How It Works
 
@@ -68,6 +69,31 @@ A decentralized crowdfunding smart contract built on Stacks that enables communi
 (contract-call? .CrowdFund request-refund u1)  ;; request refund for project #1
 ```
 
+### Creating Reward Tiers
+
+```clarity
+(contract-call? .CrowdFund create-reward-tier 
+  u1                           ;; project ID
+  "Early Bird Special"         ;; reward title
+  "Get exclusive access"       ;; description  
+  u50000                       ;; minimum 50 STX contribution
+  u100                         ;; maximum 100 backers
+  true                         ;; digital reward
+  "Digital artwork + newsletter") ;; reward details
+```
+
+### Claiming Rewards
+
+```clarity
+(contract-call? .CrowdFund claim-reward u1 u1)  ;; claim reward from tier #1 of project #1
+```
+
+### Fulfilling Rewards (Project Owner)
+
+```clarity
+(contract-call? .CrowdFund fulfill-reward u1 u1 'SP123...)  ;; mark reward as fulfilled
+```
+
 ## 📖 Read-Only Functions
 
 ### Project Information
@@ -86,8 +112,16 @@ A decentralized crowdfunding smart contract built on Stacks that enables communi
 - `get-project-contributors (project-id)` - List all project contributors
 - `get-refundable-amount (project-id contributor)` - Check refundable amount
 
+### Reward Information
+- `get-reward-tier (project-id tier-id)` - Get reward tier details
+- `get-reward-claim (project-id tier-id contributor)` - Get reward claim status
+- `is-eligible-for-tier (project-id tier-id contributor)` - Check reward eligibility
+- `get-contributor-rewards (project-id contributor)` - Get contributor's reward info
+- `get-tier-availability (project-id tier-id)` - Check tier availability status
+
 ### Contract Information
 - `get-next-project-id` - Get the ID for the next project
+- `get-next-tier-id` - Get the ID for the next reward tier
 - `get-total-contract-balance` - View total STX held by contract
 - `has-voted-milestone (project-id milestone-id voter)` - Check if user voted on milestone
 
@@ -122,11 +156,13 @@ clarinet check
 
 ## 🏛️ Contract Architecture
 
-The contract uses three main data structures:
+The contract uses five main data structures:
 
 - **Projects Map**: Stores project metadata, funding goals, and status
 - **Milestones Map**: Tracks milestone details and approval status  
 - **Contributions Map**: Records individual contributor pledges
+- **Reward Tiers Map**: Defines contribution tiers with specific rewards
+- **Reward Claims Map**: Tracks which contributors have claimed rewards
 
 ## 🔒 Security Features
 
@@ -152,6 +188,9 @@ The contract uses three main data structures:
 | 108  | Invalid amount |
 | 109  | Deadline passed |
 | 110  | Milestone already completed |
+| 111  | Reward already claimed |
+| 112  | Not eligible for reward tier |
+| 113  | Invalid reward tier |
 
 ## 🤝 Contributing
 

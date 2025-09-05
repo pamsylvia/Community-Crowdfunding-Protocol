@@ -14,6 +14,9 @@
 (define-constant ERR-INVALID-AMOUNT (err u108))
 (define-constant ERR-DEADLINE-PASSED (err u109))
 (define-constant ERR-MILESTONE-COMPLETED (err u110))
+(define-constant ERR-REWARD-CLAIMED (err u111))
+(define-constant ERR-REWARD-NOT-ELIGIBLE (err u112))
+(define-constant ERR-INVALID-TIER (err u113))
 
 (define-data-var next-project-id uint u1)
 (define-data-var contract-owner principal tx-sender)
@@ -50,6 +53,23 @@
 
 (define-map project-contributors uint (list 100 principal))
 (define-map milestone-voters {project-id: uint, milestone-id: uint, voter: principal} bool)
+
+(define-map reward-tiers {project-id: uint, tier-id: uint} {
+  title: (string-ascii 100),
+  description: (string-ascii 300),
+  min-contribution: uint,
+  max-backers: uint,
+  current-backers: uint,
+  digital-reward: bool,
+  reward-data: (string-ascii 500)
+})
+
+(define-map reward-claims {project-id: uint, tier-id: uint, contributor: principal} {
+  claimed-at: uint,
+  fulfilled: bool
+})
+
+(define-data-var next-tier-id uint u1)
 
 (define-public (create-project 
   (title (string-ascii 100))
@@ -208,6 +228,69 @@
     (map-set projects project-id (merge project {description: new-description}))
     (ok true)))
 
+(define-public (create-reward-tier 
+  (project-id uint)
+  (title (string-ascii 100))
+  (description (string-ascii 300))
+  (min-contribution uint)
+  (max-backers uint)
+  (digital-reward bool)
+  (reward-data (string-ascii 500)))
+  (let ((project (unwrap! (map-get? projects project-id) ERR-NOT-FOUND))
+        (tier-id (var-get next-tier-id)))
+    
+    (asserts! (is-eq tx-sender (get owner project)) ERR-UNAUTHORIZED)
+    (asserts! (> min-contribution u0) ERR-INVALID-AMOUNT)
+    (asserts! (> max-backers u0) ERR-INVALID-AMOUNT)
+    (asserts! (not (get is-completed project)) ERR-PROJECT-ENDED)
+    
+    (map-set reward-tiers {project-id: project-id, tier-id: tier-id} {
+      title: title,
+      description: description,
+      min-contribution: min-contribution,
+      max-backers: max-backers,
+      current-backers: u0,
+      digital-reward: digital-reward,
+      reward-data: reward-data
+    })
+    
+    (var-set next-tier-id (+ tier-id u1))
+    (ok tier-id)))
+
+(define-public (claim-reward (project-id uint) (tier-id uint))
+  (let ((project (unwrap! (map-get? projects project-id) ERR-NOT-FOUND))
+        (tier (unwrap! (map-get? reward-tiers {project-id: project-id, tier-id: tier-id}) ERR-NOT-FOUND))
+        (contribution (unwrap! (map-get? contributions {project-id: project-id, contributor: tx-sender}) ERR-NOT-FOUND))
+        (existing-claim (map-get? reward-claims {project-id: project-id, tier-id: tier-id, contributor: tx-sender}))
+        (current-height stacks-block-height))
+    
+    (asserts! (get is-completed project) ERR-PROJECT-NOT-FUNDED)
+    (asserts! (is-none existing-claim) ERR-REWARD-CLAIMED)
+    (asserts! (>= (get amount contribution) (get min-contribution tier)) ERR-REWARD-NOT-ELIGIBLE)
+    (asserts! (< (get current-backers tier) (get max-backers tier)) ERR-INVALID-TIER)
+    
+    (map-set reward-claims {project-id: project-id, tier-id: tier-id, contributor: tx-sender} {
+      claimed-at: current-height,
+      fulfilled: false
+    })
+    
+    (map-set reward-tiers {project-id: project-id, tier-id: tier-id}
+      (merge tier {current-backers: (+ (get current-backers tier) u1)}))
+    
+    (ok true)))
+
+(define-public (fulfill-reward (project-id uint) (tier-id uint) (contributor principal))
+  (let ((project (unwrap! (map-get? projects project-id) ERR-NOT-FOUND))
+        (claim (unwrap! (map-get? reward-claims {project-id: project-id, tier-id: tier-id, contributor: contributor}) ERR-NOT-FOUND)))
+    
+    (asserts! (is-eq tx-sender (get owner project)) ERR-UNAUTHORIZED)
+    (asserts! (not (get fulfilled claim)) ERR-REWARD-CLAIMED)
+    
+    (map-set reward-claims {project-id: project-id, tier-id: tier-id, contributor: contributor}
+      (merge claim {fulfilled: true}))
+    
+    (ok true)))
+
 (define-public (emergency-pause (project-id uint))
   (let ((project (unwrap! (map-get? projects project-id) ERR-NOT-FOUND)))
     (asserts! (is-eq tx-sender (var-get contract-owner)) ERR-UNAUTHORIZED)
@@ -325,3 +408,43 @@
         milestone-progress: (/ (* (get current-milestone project) u100) (get milestone-count project))
       }))
     ERR-NOT-FOUND))
+
+(define-read-only (get-reward-tier (project-id uint) (tier-id uint))
+  (map-get? reward-tiers {project-id: project-id, tier-id: tier-id}))
+
+(define-read-only (get-reward-claim (project-id uint) (tier-id uint) (contributor principal))
+  (map-get? reward-claims {project-id: project-id, tier-id: tier-id, contributor: contributor}))
+
+(define-read-only (is-eligible-for-tier (project-id uint) (tier-id uint) (contributor principal))
+  (match (get-reward-tier project-id tier-id)
+    tier (match (get-contribution project-id contributor)
+      contribution (ok {
+        eligible: (>= (get amount contribution) (get min-contribution tier)),
+        contribution-amount: (get amount contribution),
+        min-required: (get min-contribution tier),
+        tier-available: (< (get current-backers tier) (get max-backers tier))
+      })
+      ERR-NOT-FOUND)
+    ERR-NOT-FOUND))
+
+(define-read-only (get-contributor-rewards (project-id uint) (contributor principal))
+  (let ((contribution (map-get? contributions {project-id: project-id, contributor: contributor})))
+    (match contribution
+      contrib (ok {
+        contribution-amount: (get amount contrib),
+        can-claim-rewards: true
+      })
+      ERR-NOT-FOUND)))
+
+(define-read-only (get-tier-availability (project-id uint) (tier-id uint))
+  (match (get-reward-tier project-id tier-id)
+    tier (ok {
+      available-spots: (- (get max-backers tier) (get current-backers tier)),
+      is-full: (>= (get current-backers tier) (get max-backers tier)),
+      current-backers: (get current-backers tier),
+      max-backers: (get max-backers tier)
+    })
+    ERR-NOT-FOUND))
+
+(define-read-only (get-next-tier-id)
+  (var-get next-tier-id))
