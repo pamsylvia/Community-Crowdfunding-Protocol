@@ -1,7 +1,7 @@
 ;; title: CrowdFund
-;; version: 1.0.0
-;; summary: Community crowdfunding protocol with milestone-based fund release
-;; description: Smart contract for collecting funds for community projects and releasing them in predefined milestones
+;; version: 1.1.0
+;; summary: Community crowdfunding protocol with milestone-based fund release and project categories
+;; description: Smart contract for collecting funds for community projects with category-based organization and milestone releases
 
 (define-constant ERR-UNAUTHORIZED (err u100))
 (define-constant ERR-NOT-FOUND (err u101))
@@ -17,9 +17,11 @@
 (define-constant ERR-REWARD-CLAIMED (err u111))
 (define-constant ERR-REWARD-NOT-ELIGIBLE (err u112))
 (define-constant ERR-INVALID-TIER (err u113))
+(define-constant ERR-INVALID-CATEGORY (err u114))
 
 (define-data-var next-project-id uint u1)
 (define-data-var contract-owner principal tx-sender)
+(define-data-var next-category-id uint u5)
 
 (define-map projects uint {
   owner: principal,
@@ -32,7 +34,13 @@
   current-milestone: uint,
   is-funded: bool,
   is-completed: bool,
-  created-at: uint
+  created-at: uint,
+  category-id: uint
+})
+
+(define-map categories uint {
+  name: (string-ascii 50),
+  active: bool
 })
 
 (define-map milestones {project-id: uint, milestone-id: uint} {
@@ -76,6 +84,7 @@
   (description (string-ascii 500))
   (funding-goal uint)
   (deadline uint)
+  (category-id uint)
   (milestone-titles (list 10 (string-ascii 100)))
   (milestone-descriptions (list 10 (string-ascii 300)))
   (milestone-amounts (list 10 uint))
@@ -85,6 +94,7 @@
     (asserts! (> deadline current-height) ERR-DEADLINE-PASSED)
     (asserts! (> funding-goal u0) ERR-INVALID-AMOUNT)
     (asserts! (is-eq (len milestone-titles) (len milestone-amounts)) ERR-INVALID-AMOUNT)
+    (asserts! (is-some (map-get? categories category-id)) ERR-INVALID-CATEGORY)
     
     (map-set projects project-id {
       owner: tx-sender,
@@ -97,7 +107,8 @@
       current-milestone: u0,
       is-funded: false,
       is-completed: false,
-      created-at: current-height
+      created-at: current-height,
+      category-id: category-id
     })
     
     (fold create-milestone-helper 
@@ -297,6 +308,13 @@
     (map-set projects project-id (merge project {is-completed: true}))
     (ok true)))
 
+(define-public (add-category (name (string-ascii 50)))
+  (let ((category-id (var-get next-category-id)))
+    (asserts! (is-eq tx-sender (var-get contract-owner)) ERR-UNAUTHORIZED)
+    (map-set categories category-id {name: name, active: true})
+    (var-set next-category-id (+ category-id u1))
+    (ok category-id)))
+
 (define-read-only (get-project (project-id uint))
   (map-get? projects project-id))
 
@@ -448,3 +466,19 @@
 
 (define-read-only (get-next-tier-id)
   (var-get next-tier-id))
+
+(define-read-only (get-category (category-id uint))
+  (map-get? categories category-id))
+
+(define-read-only (get-total-categories)
+  (var-get next-category-id))
+
+(define-read-only (get-project-category (project-id uint))
+  (match (map-get? projects project-id)
+    project (ok (get category-id project))
+    ERR-NOT-FOUND))
+
+(map-set categories u1 {name: "Technology", active: true})
+(map-set categories u2 {name: "Health", active: true})
+(map-set categories u3 {name: "Environment", active: true})
+(map-set categories u4 {name: "Education", active: true})
